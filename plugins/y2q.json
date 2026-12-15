@@ -1,0 +1,16 @@
+{
+    "label": "Y2Q",
+    "size": 1,
+    "sources": ["y2q"],
+    "body": {
+        "type": "Stack",
+        "name": "Y2Q",
+        "children": [
+            { "type": "Text", "text": "Kiedy komputer kwantowy złamie szyfrowanie?", "size": 28, "color": "#8899CC", "height": 48 },
+            { "type": "Spacer", "height": 16 },
+            { "type": "Text", "text": "{{y2q.yearText}}", "size": 110, "font": "bold", "height": 160 },
+            { "type": "Spacer", "height": 14 },
+            { "type": "Text", "text": "{{y2q.rangeText}}", "size": 28, "color": "#AAB4CC", "height": 48 }
+        ]
+    }
+}

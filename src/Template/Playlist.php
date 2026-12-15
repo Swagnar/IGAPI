@@ -18,6 +18,8 @@ use RuntimeException;
  *
  * id to moduł z kodu (CODE_MODULES) albo nazwa pliku slides/<id>.json. CRON publikuje tylko włączone,
  * w tej kolejności; nowy slajd z edytora trafia tu jako wyłączony.
+ *
+ * Opcjonalne "days" — slajd wychodzi tylko w te dni tygodnia, po przecinku: "sun" albo "mon,thu" (DAYS).
  */
 final class Playlist
 {
@@ -27,7 +29,10 @@ final class Playlist
         'remembrance' => RemembranceModule::class,
     ];
 
-    /** @param list<array{id: string, enabled: bool}> $entries */
+    /** Dni tygodnia w polu "days" → numer dnia jak w date('N') */
+    private const DAYS = ['mon' => 1, 'tue' => 2, 'wed' => 3, 'thu' => 4, 'fri' => 5, 'sat' => 6, 'sun' => 7];
+
+    /** @param list<array{id: string, enabled: bool, days?: string}> $entries */
     public function __construct(
         private readonly string $file,
         private array $entries,
@@ -43,25 +48,30 @@ final class Playlist
         $entries = array_map(fn($e) => [
             'id'      => (string) ($e['id'] ?? throw new RuntimeException("{$file}: wpis bez pola 'id'")),
             'enabled' => (bool) ($e['enabled'] ?? true),
-        ], $entries);
+        ] + (isset($e['days']) ? ['days' => (string) $e['days']] : []), $entries);
 
         return new self($file, $entries);
     }
 
-    /** @return list<array{id: string, enabled: bool}> */
+    /** @return list<array{id: string, enabled: bool, days?: string}> */
     public function entries(): array
     {
         return $this->entries;
     }
 
-    /** @param list<array{id: string, enabled: bool}> $entries */
+    /**
+     * Nowa kolejność i włączenia z edytora; dni tygodnia edytuje się w pliku, więc zostają te, które były.
+     * @param list<array{id: string, enabled: bool}> $entries
+     */
     public function replace(array $entries): void
     {
         $ids = array_column($entries, 'id');
         if (count($ids) !== count(array_unique($ids))) {
             throw new RuntimeException('Plan publikacji: ten sam slajd występuje dwa razy');
         }
-        $this->entries = array_map(fn($e) => ['id' => (string) $e['id'], 'enabled' => (bool) $e['enabled']], $entries);
+        $days = array_column($this->entries, 'days', 'id');
+        $this->entries = array_map(fn($e) => ['id' => (string) $e['id'], 'enabled' => (bool) $e['enabled']]
+            + (isset($days[$e['id']]) ? ['days' => $days[$e['id']]] : []), $entries);
     }
 
     public function add(string $id, bool $enabled): void
@@ -76,13 +86,29 @@ final class Playlist
         file_put_contents($this->file, SlideJson::encode($this->entries));
     }
 
+    /**
+     * Czy wpis wychodzi danego dnia ($weekday jak w date('N')); bez "days" — codziennie.
+     * @param array{id: string, enabled: bool, days?: string} $entry
+     */
+    public static function runsOn(array $entry, int $weekday): bool
+    {
+        if (!isset($entry['days'])) {
+            return true;
+        }
+        $days = array_map(
+            fn($d) => self::DAYS[strtolower(trim($d))] ?? throw new RuntimeException("nieznany dzień '{$d}' w days (dostępne: " . implode(', ', array_keys(self::DAYS)) . ')'),
+            explode(',', $entry['days']),
+        );
+        return in_array($weekday, $days, true);
+    }
+
     public static function isCode(string $id): bool
     {
         return isset(self::CODE_MODULES[$id]);
     }
 
     /**
-     * Moduły do uruchomienia przez CRON — włączone, w kolejności z planu, kluczowane id slajdu.
+     * Moduły do uruchomienia dziś przez CRON — włączone, z pasującym dniem tygodnia, w kolejności z planu, kluczowane id slajdu.
      * Wpis bez modułu/pliku jest logowany i pomijany. $store — wspólne dane wszystkich slajdów (i strony WWW).
      *
      * @param array<string, DataSource> $sources
@@ -97,6 +123,16 @@ final class Playlist
             }
 
             $id = $entry['id'];
+            try {
+                if (!self::runsOn($entry, (int) date('N'))) {
+                    Console::info("Plan publikacji: {$id} wychodzi tylko w wybrane dni ({$entry['days']}) — dziś pomijam");
+                    continue;
+                }
+            } catch (RuntimeException $e) {
+                Console::error("Plan publikacji: {$id} — {$e->getMessage()} — pomijam");
+                continue;
+            }
+
             if (self::isCode($id)) {
                 $class     = self::CODE_MODULES[$id];
                 $modules[$id] = new $class($http);

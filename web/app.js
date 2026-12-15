@@ -5,6 +5,7 @@ const SLIDES = [
     { id: 'swiat', title: 'ŚWIAT', desc: 'Gospodarka, klimat i Ziemia — bloki z puli wypełniają cały slajd.', plugins: ['bitcoin', 'population', 'earthquakes', 'electricity', 'climate', 'bigMac', 'fearGreed', 'seaIce', 'currencies', 'inflation', 'fuel', 'elNino', 'housing'] },
     { id: 'kosmos', title: 'KOSMOS', desc: 'Starty rakiet, ISS, sondy i planety — plus asteroidy.', plugins: ['curiosity', 'launch', 'iss', 'satellites', 'voyager', 'planets', 'solarCycle', 'flatEarth', 'asteroids'] },
     { id: 'polska', title: 'POLSKA', desc: 'Pogoda w dziewięciu miastach, a pod nią bloki z puli.', plugins: ['weather', 'aurora', 'polishGames', 'planes', 'mushrooms', 'doctors', 'avalanche', 'trains'] },
+    { id: 'y2q', title: 'Y2Q', desc: 'Tylko w niedziele: luki w oprogramowaniu i prognoza, kiedy komputer kwantowy złamie szyfrowanie.', plugins: ['cve', 'y2q'] },
     { id: 'remembrance', title: 'PAMIĘĆ', desc: 'Rocznice i wspomnienia.', plugins: [], soon: true },
 ];
 
@@ -40,6 +41,8 @@ const PLUGINS = {
     doctors:     { name: 'Kolejki do lekarza', icon: 'stethoscope', src: 'NFZ', desc: 'Średni czas oczekiwania na specjalistę w województwach — co dzień inna specjalność.' },
     avalanche:   { name: 'Lawiny w Tatrach', icon: 'mountain-snow', src: 'TOPR', desc: 'Stopień zagrożenia lawinowego — tylko zimą.', skip: true },
     trains:      { name: 'Opóźnienia pociągów', icon: 'train-front', src: 'PKP PLK', desc: 'Ile pociągów przyjechało wczoraj na czas, najbardziej spóźniony kurs z trasą na mapie i średnie spóźnienia na stacjach.' },
+    cve:         { name: 'Podatności CVE', icon: 'shield-alert', src: 'NVD (NIST)', desc: 'Ile luk ujawniono w tym roku i ile z nich ma ocenę 9,0 lub wyższą.' },
+    y2q:         { name: 'Y2Q', icon: 'lock-open', src: 'Metaculus', desc: 'Kiedy komputer kwantowy złamie RSA — mediana i rozrzut prognoz.' },
 };
 
 // Logotypy źródeł na taśmie: plik w logos/, tryb filtra (style.css) i wysokość — szerokie znaki niższe

@@ -12,7 +12,8 @@ use GdImage;
  *
  *   { "type": "ColumnChart", "bars": "{{climate.bars}}", "formatY": "{v}°C", "decimals": 1 }
  *
- * Słupek: label, value, color (opcjonalny — domyślnie `color`), tick (czy podpisać pod osią).
+ * Słupek: label, value, color (opcjonalny — domyślnie `color`), tick (czy podpisać pod osią), part (opcjonalna
+ * część wartości, rysowana od zera w `partColor` — np. ile z CVE było krytycznych).
  */
 final class ColumnChart implements Component
 {
@@ -22,7 +23,7 @@ final class ColumnChart implements Component
     private const PAD_B = 40;   // miejsce na etykiety X na dole
 
     /**
-     * @param list<array{label: string, value: int|float, color?: string, tick?: bool}> $bars
+     * @param list<array{label: string, value: int|float, color?: string, tick?: bool, part?: int|float}> $bars
      * @param string $formatY wzór etykiet osi Y, {v} to liczba po polsku ze znakiem, np. '{v}°C'
      */
     public function __construct(
@@ -33,6 +34,7 @@ final class ColumnChart implements Component
         private readonly string $color = '#60A5FA',
         private readonly string $emptyText = 'Brak danych',
         private readonly string $labelColor = '#556688',
+        private readonly string $partColor = '#F87171',
     ) {}
 
     public function render(GdImage $img, Bounds $bounds): int
@@ -73,6 +75,10 @@ final class ColumnChart implements Component
             $by    = $yOf((float) $bar['value']);
             $color = GdImageHelper::hexToGdColor($img, $bar['color'] ?? $this->color);
             imagefilledrectangle($img, $bx1, min($by, $zero), max($bx1, $bx2), max($by, $zero), $color);
+            if (!empty($bar['part'])) {
+                $py = $yOf((float) $bar['part']);
+                imagefilledrectangle($img, $bx1, min($py, $zero), max($bx1, $bx2), max($py, $zero), GdImageHelper::hexToGdColor($img, $this->partColor));
+            }
         }
         imageline($img, $x0, $zero, $x0 + $w, $zero, imagecolorallocatealpha($img, 200, 210, 230, 60));
 

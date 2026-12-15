@@ -15,6 +15,7 @@ final class Theme
         'swiat'  => ['#38BDF8', '#6366F1'],
         'kosmos' => ['#A855F7', '#EC4899'],
         'polska' => ['#F43F5E', '#F59E0B'],
+        'y2q'    => ['#34D399', '#0EA5E9'],
     ];
 
     /** Odstęp treści od krawędzi karty: [bok, góra, dół] */

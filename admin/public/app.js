@@ -1576,6 +1576,10 @@ function jsonNode(key, value, path, onPick, depth) {
 
 // ---------------------------------------------------------------- Plan publikacji i nowe slajdy
 
+/** „sun” → „nd.”, „mon,thu” → „pon., czw.” */
+const DAY_NAMES = { mon: 'pon.', tue: 'wt.', wed: 'śr.', thu: 'czw.', fri: 'pt.', sat: 'sob.', sun: 'nd.' };
+const dayNames = (days) => days.split(',').map((d) => DAY_NAMES[d.trim().toLowerCase()] ?? d).join(', ');
+
 function renderPlan() {
     const list = $('plan-list');
     list.innerHTML = '';
@@ -1595,6 +1599,7 @@ function renderPlan() {
         label.className = 'label';
         label.textContent = caps(e.label);
         label.append(Object.assign(document.createElement('small'), { textContent: e.kind === 'code' ? `kod PHP · ${e.id}` : `${e.id}.json` }));
+        if (e.days) label.append(Object.assign(document.createElement('small'), { textContent: `tylko: ${dayNames(e.days)}`, title: 'Pole days w stories.json' }));
         if (!e.exists) label.append(Object.assign(document.createElement('div'), { className: 'warn', textContent: 'brak pliku — CRON pominie ten wpis' }));
         if (e.error) label.append(Object.assign(document.createElement('div'), { className: 'warn', textContent: e.error }));
 
