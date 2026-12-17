@@ -1,0 +1,13 @@
+{
+    "label": "Y2Q",
+    "title": "Y2Q",
+    "footer": "Źródło: {{credits}}",
+    "body": {
+        "type": "VerticalSplit",
+        "gap": 40,
+        "children": [
+            { "type": "Plugin", "plugin": "cve" },
+            { "type": "Plugin", "plugin": "y2q" }
+        ]
+    }
+}

@@ -1,0 +1,39 @@
+{
+    "label": "Podatności CVE",
+    "size": 3,
+    "sources": ["cve"],
+    "body": {
+        "type": "Stack",
+        "name": "Podatności CVE",
+        "children": [
+            { "type": "Text", "text": "Luki w oprogramowaniu (CVE) w {{cve.year}}", "size": 28, "color": "#8899CC", "height": 48 },
+            { "type": "Spacer", "height": 24 },
+            {
+                "type": "Columns",
+                "name": "Liczby",
+                "weights": [1, 1],
+                "gap": 30,
+                "children": [
+                    {
+                        "type": "Stack",
+                        "name": "Wszystkie",
+                        "children": [
+                            { "type": "Text", "text": "{{cve.totalText}}", "size": 76, "font": "bold", "color": "#34D399", "height": 110 },
+                            { "type": "Text", "text": "wszystkie", "size": 28, "color": "#AAB4CC", "height": 48 }
+                        ]
+                    },
+                    {
+                        "type": "Stack",
+                        "name": "Krytyczne",
+                        "children": [
+                            { "type": "Text", "text": "{{cve.criticalText}}", "size": 76, "font": "bold", "color": "#F87171", "height": 110 },
+                            { "type": "Text", "text": "z oceną 9,0+", "size": 28, "color": "#AAB4CC", "height": 48 }
+                        ]
+                    }
+                ]
+            },
+            { "type": "Spacer", "height": 40 },
+            { "type": "ColumnChart", "bars": "{{cve.bars}}", "color": "#34D399", "partColor": "#F87171" }
+        ]
+    }
+}

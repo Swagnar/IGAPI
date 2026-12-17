@@ -11,7 +11,7 @@
 
 Narzędzie CLI, które codziennie generuje zestaw Story (1080×1920 px) z danych z publicznych API i publikuje je na Instagramie przez Meta Graph API. Każdy slajd to osobny moduł (`StoryModule`), a slajd **ŚWIAT** łączy kilka niezależnych pluginów (`NewsPlugin`) na jednej planszy.
 
-Kolejność i to, które slajdy są publikowane, ustala `stories.json` (w edytorze: „Plan publikacji”).
+Kolejność i to, które slajdy są publikowane, ustala `stories.json` (w edytorze: „Plan publikacji”). Wpis z polem `"days"` wychodzi tylko w wybrane dni tygodnia, np. `"days": "sun"` albo `"mon,thu"` (`mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun`); pole ustawia się w pliku, edytor je pokazuje i zachowuje.
 
 | Slajd | Moduł | Co pokazuje |
 |---|---|---|
@@ -19,6 +19,7 @@ Kolejność i to, które slajdy są publikowane, ustala `stories.json` (w edytor
 | **ŚWIAT** | `slides/swiat.json` | 2 losowe pluginy z puli: Bitcoin, populacja, trzęsienia ziemi, ceny prądu w Europie, lód morski, kursy walut, inflacja, ceny paliw i inne |
 | **KOSMOS** | `slides/kosmos.json` | Wczorajsze asteroidy, fakt dla płaskoziemców, zdjęcie z Curiosity |
 | **POLSKA** | `slides/polska.json` | Mapa cieplna pogody w 9 miastach + na zmianę polskie gry na Steamie (lista jak w sklepie: miniaturka, cena, wykres 30 dni, trend) albo wszystkie wczorajsze loty nad Polską, albo szanse na grzyby w lasach (w sezonie) |
+| **Y2Q** | `slides/y2q.json` | Tylko w niedziele. Liczba CVE ujawnionych w tym roku, ile z nich ma ocenę CVSS ≥ 9,0, i prognoza, kiedy komputer kwantowy złamie szyfrowanie |
 
 ---
 
@@ -63,6 +64,7 @@ cp .env.example .env
 | `PAGE_ACCESS_TOKEN` | tak | Token strony — wygeneruj przez `token.php` (patrz niżej) |
 | `NASA_API_KEY` | tak | Klucz NASA API |
 | `PLK_API_KEY` | nie | Klucz Otwartych Danych Kolejowych PKP PLK (darmowy, wniosek na pdp-api.plk-sa.pl) — bez niego blok `trains` nie ma danych |
+| `NVD_API_KEY` | nie | Darmowy klucz [NVD](https://nvd.nist.gov/developers/request-an-api-key) — przyspiesza pierwsze pobranie CVE (1 s zamiast 6 s przerwy między zapytaniami) |
 | `APP_ID`, `APP_SECRET` | zalecane | Dane aplikacji Meta — potrzebne do `token.php` i do sprawdzania daty wygaśnięcia tokenu |
 | `DEBUG` | nie | `false` na produkcji. **Brak wpisu = tryb debug** (bez publikacji), żeby lokalny run niczego nie wrzucił |
 | `PUBLIC_DIR`, `PUBLIC_URL` | nie | Gdzie zapisywać obrazki na produkcji i pod jakim URL-em są dostępne. Domyślnie `../swagnar.dev/ig-stories` i `https://swagnar.dev/ig-stories` |
@@ -257,6 +259,9 @@ Slajd z szablonu: `VerticalSplit` jak na POLSCE i ŚWIECIE (zob. [Pluginy w JSON
 ### `slides/polska.json` — POLSKA
 Slajd z szablonu: `VerticalSplit` — u góry zawsze `weather` (`WeatherPlugin`), na dole pula (`VerticalSplit` „Pula”, `"pick": 1`, wypełnia pozostałe 2/4) z `polishGames` (`PolishGamesPlugin`), `planes` (`PlanesPlugin`), `mushrooms` (`MushroomsPlugin`, w sezonie) oraz ćwiartkowe `doctors` (`DoctorsPlugin`), `avalanche` (`AvalanchePlugin`, tylko zimą) i `trains` (`TrainsPlugin`). Plugin pogody korzysta też ze źródła `aurora`: przy prognozie Kp ≥ 5 na mapie pojawia się zorza.
 
+### `slides/y2q.json` — Y2Q
+Publikowany tylko w niedziele (`"days": "sun"` w `stories.json`); dane CVE zbierają się codziennie przy eksporcie na stronę. Slajd z szablonu: `VerticalSplit` z dwoma stałymi blokami — `cve` (`CvePlugin`, 3/4) i `y2q` (`Y2qPlugin`, 1/4).
+
 ### `RemembranceModule` *(w przygotowaniu)*
 Na razie tylko loguje, że nie ma jeszcze funkcjonalności.
 
@@ -348,6 +353,12 @@ Lawiny w Tatrach (1/4): stopień zagrożenia 1–5 z komunikatu [TOPR](https://l
 
 ### `TrainsPlugin`
 Opóźnienia pociągów (1/4): wczorajsze wykonanie wszystkich kursów z [Otwartych Danych Kolejowych PKP PLK](https://pdp-api.plk-sa.pl/) — odsetek pociągów, które dojechały do stacji końcowej z opóźnieniem do 5 min, średnie spóźnienie, odwołane kursy, najbardziej opóźniony pociąg (numer i nazwa z rozkładu) z trasą na `HeatMap` Polski, a pod nią średnie spóźnienie przyjazdów na stacjach z co najmniej 60 pociągami. Wymaga `PLK_API_KEY` (darmowy, pakiet Basic: 100 zapytań/h — plugin robi ok. 12). Słownik stacji trzymany miesiąc w `cache/plk/`. Źródło `trains`.
+
+### `CvePlugin`
+Podatności z [NVD](https://nvd.nist.gov/developers/vulnerabilities) (NIST): CVE opublikowane w tym roku (bez odrzuconych), ile z nich ma najwyższą ocenę CVSS 3.x/4.0 ≥ 9,0 i `ColumnChart` miesięcy z częścią krytyczną w drugim kolorze (`part`). Filtr `cvssV3Severity` w API nie wystarcza — obejmuje tylko oceny NIST, a ten od kwietnia 2026 nie ocenia większości CVE — więc plugin czyta wszystkie rekordy. Stan roku leży w `cache/cve/<rok>.json` (~3 MB): pierwsze pobranie to ponad 100 zapytań co 6 s (kilkanaście minut, po przerwaniu rusza od ostatniego pełnego miesiąca), kolejne runy dociągają tylko zmiany. Edytor sam pierwszego pobrania nie zrobi — najpierw `php run.php`. Źródło `cve`.
+
+### `Y2qPlugin`
+Y2Q (Q-Day), czyli kiedy komputer kwantowy złamie dzisiejsze szyfrowanie: mediana prognoz z [Metaculusa](https://www.metaculus.com/questions/30596/) (faktoryzacja RSA-2048) i ich rozrzut. Liczby są wpisane ręcznie w `data/y2q.json` (API Metaculusa wymaga konta); gdy `checked` ma ponad pół roku, run wypisuje ostrzeżenie. Źródło `y2q`.
 
 ### `DisasterPlugin` *(wyłączony)*
 Aktywne zdarzenia z NASA EONET z dobranym zdjęciem — wyłączony, bo nie da się trafnie dobrać zdjęć.
@@ -555,7 +566,7 @@ IGAPI/
     ├── Plugins/     BitcoinPlugin, PopulationPlugin, EarthquakesPlugin, ElectricityPlugin, WeatherPlugin,
     │                PolishGamesPlugin, ClimatePlugin, LaunchPlugin, IssPlugin, AuroraPlugin, BigMacPlugin, SatellitesPlugin,
     │                VoyagerPlugin, PlanetsPlugin, SolarCyclePlugin, FearGreedPlugin, SeaIcePlugin, CurrenciesPlugin,
-    │                InflationPlugin, FuelPlugin, PlanesPlugin, MushroomsPlugin, DisasterPlugin
+    │                InflationPlugin, FuelPlugin, PlanesPlugin, MushroomsPlugin, CvePlugin, Y2qPlugin, DisasterPlugin
     ├── Template/    TemplateModule, ComponentFactory, JsonPlugins, Playlist, Tracked, SlideJson
     └── Web/         WebExport
 ```

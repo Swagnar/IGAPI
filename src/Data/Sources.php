@@ -35,6 +35,8 @@ use Swagnar\Igapi\Plugins\PlanesPlugin;
 use Swagnar\Igapi\Plugins\MushroomsPlugin;
 use Swagnar\Igapi\Plugins\PlanetsPlugin;
 use Swagnar\Igapi\Plugins\WeatherPlugin;
+use Swagnar\Igapi\Plugins\CvePlugin;
+use Swagnar\Igapi\Plugins\Y2qPlugin;
 
 /**
  * Rejestr źródeł dostępnych w szablonach slajdów: źródła w PHP dopisujemy tutaj,
@@ -76,6 +78,8 @@ final class Sources
             new PluginSource('doctors', new DoctorsPlugin($http)),
             new PluginSource('avalanche', new AvalanchePlugin($http)),
             new PluginSource('trains', new TrainsPlugin($http)),
+            new PluginSource('cve', new CvePlugin($http)),
+            new PluginSource('y2q', new Y2qPlugin()),
             // DisasterPlugin wyłączony — nie da się trafnie dobrać zdjęć
             ...self::fromFiles(ROOT_DIR . '/sources', $http),
         ];
