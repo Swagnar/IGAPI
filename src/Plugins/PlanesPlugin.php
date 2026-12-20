@@ -13,8 +13,8 @@ use RuntimeException;
  * dopisuje próbkę (samoloty w oknie wokół Polski) do cache/planes/<data>.jsonl.
  * fetchData() składa z wczorajszego pliku loty: próbki jednego samolotu z przerwą > gap() to osobne loty, a do
  * wyniku trafiają tylko te, które choć raz były nad Polską. Kategorie: wojskowe (`dbFlags` z bazy adsb.fi), rządowe
- * (`PLF1…`, `SAM`), cargo (prefiksy przewoźników), śmigłowce. Wygląd — HeatMap Polski ze śladami i wykres
- * godzinowy w plugins/planes.json.
+ * (`PLF1…`, `SAM`), cargo (prefiksy przewoźników), śmigłowce. Wygląd — HeatMap Polski ze śladami, obok liczba lotów
+ * i legenda trzech grup, pod spodem wykres godzinowy bez osi Y (liczba tylko nad szczytem) — plugins/planes.json.
  *
  * Bez wczorajszego pliku albo przy dziurawym (kolektor nie chodził) plugin się pomija — w puli losuje się inny blok.
  */
@@ -36,14 +36,7 @@ class PlanesPlugin extends AbstractPlugin
     private const MIL  = 1;
     private const HELI = 2;
 
-    /** Kategorie: klucz → [nazwa, kolor, wyróżniona] — kolejność = kolejność rysowania (wyróżnione na wierzchu) */
-    public const CATEGORIES = [
-        'civil' => ['Pasażerskie i inne', '#7DD3FC', false],
-        'cargo' => ['Cargo', '#A78BFA', false],
-        'heli'  => ['Śmigłowce', '#34D399', false],
-        'gov'   => ['Rządowe', '#FBBF24', true],
-        'mil'   => ['Wojskowe', '#F87171', true],
-    ];
+    /** Kategorie w danych: civil, cargo, heli, gov, mil — na slajdzie zebrane w trzy grupy (GROUPS niżej) */
 
     /** Znaki wywoławcze przewoźników cargo (prefiks ICAO) */
     private const CARGO = ['FDX', 'UPS', 'DHK', 'DHX', 'BCS', 'CLX', 'GTI', 'ABW', 'CKS', 'NCA', 'MPH', 'TAY', 'SWN', 'BOX', 'GEC', 'CAO', 'CSS', 'QAF', 'ICV', 'RCH'];
@@ -51,7 +44,7 @@ class PlanesPlugin extends AbstractPlugin
     /** Loty rządowe / VIP: polskie samoloty z 1. Bazy Lotnictwa Transportowego (PLF1xx) i amerykańskie SAM */
     private const GOV = ['PLF1', 'SAM'];
 
-    private const DAYS   = ['niedziela', 'poniedziałek', 'wtorek', 'środa', 'czwartek', 'piątek', 'sobota'];
+    private const ON_DAY = ['w niedzielę', 'w poniedziałek', 'we wtorek', 'w środę', 'w czwartek', 'w piątek', 'w sobotę'];
     private const MONTHS = ['stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września', 'października', 'listopada', 'grudnia'];
 
     public function __construct(private readonly JsonClient $http)
@@ -269,38 +262,44 @@ class PlanesPlugin extends AbstractPlugin
 
     // ------------------------------------------------------------------------------------------ prezentacja
 
-    /** Pola dla plugins/planes.json: liczby, legenda, wyróżnione loty, ślady na mapę i ruch godzina po godzinie. */
+    /**
+     * Na slajd trafiają trzy grupy, nie pięć kategorii: wojskowe i rządowe (te, dla których warto patrzeć na mapę)
+     * plus cała reszta jako jedno szare tło. Cargo i śmigłowce zostają w danych, ale na story to szum.
+     * Grupa → [nazwa, kolor linii, przezroczystość 0–127, grubość, kolor w legendzie]
+     */
+    private const GROUPS = [
+        'civil' => ['Cywilne',  '#4A78A8', 116, 1, '#8FB4D9'],
+        'gov'   => ['Rządowe',  '#FBBF24', 0,   3, '#FBBF24'],
+        'mil'   => ['Wojskowe', '#F87171', 0,   3, '#F87171'],
+    ];
+
+    /** Pola dla plugins/planes.json: liczba lotów, legenda trzech grup, ślady na mapę i ruch godzina po godzinie. */
     public function present(array $data): array
     {
         $flights = $data['flights'];
-        $counts  = array_fill_keys(array_keys(self::CATEGORIES), 0);
+        $group   = fn(array $f): string => isset(self::GROUPS[$f['category']]) ? $f['category'] : 'civil';
+        $counts  = array_fill_keys(array_keys(self::GROUPS), 0);
         foreach ($flights as $f) {
-            $counts[$f['category']]++;
+            $counts[$group($f)]++;
         }
 
-        // Ślady: zwykłe loty mocno przygaszone (jest ich tysiące — gęstość sama rysuje korytarze), wyróżnione na wierzchu
+        // Ślady: tysiące cywilnych cienko i przygaszone (gęstość sama rysuje korytarze), wojskowe i rządowe na wierzchu
+        // pełną, grubszą linią — bez poświaty i strzałek, które przy kilkudziesięciu lotach zalewały mapę
         $paths = [];
-        foreach (array_keys(self::CATEGORIES) as $cat) {
-            [, $color, $lit] = self::CATEGORIES[$cat];
+        foreach (self::GROUPS as $key => [, $color, $alpha, $width]) {
             foreach ($flights as $f) {
-                if ($f['category'] === $cat) {
-                    $paths[] = ['color' => $color, 'core' => $lit ? $color : null, 'alpha' => 112, 'width' => 1,
-                        'points' => array_map(fn($pt) => [$pt[0], $pt[1], $lit ? 1 : 0], $f['path'])];
+                if ($group($f) === $key) {
+                    $paths[] = ['color' => $color, 'alpha' => $alpha, 'width' => $width,
+                        'points' => array_map(fn($pt) => [$pt[0], $pt[1], 0], $f['path'])];
                 }
             }
         }
 
+        // Legenda od najważniejszych; grupy bez lotów znikają, cywilne zawsze na końcu
         $legend = [];
-        foreach (self::CATEGORIES as $cat => [$name, $color]) {
-            if ($counts[$cat] > 0) {
-                $legend[] = ['cells' => ['●', $name, $this->number($counts[$cat])], 'color' => $color];
-            }
-        }
-
-        $notable = [];
-        foreach ($flights as $f) {
-            if (in_array($f['category'], ['mil', 'gov'], true)) {
-                $notable[$f['callsign'] ?: $f['hex']] = ($f['callsign'] ?: 'bez znaku') . ($f['type'] ? " ({$f['type']})" : '');
+        foreach (['mil', 'gov', 'civil'] as $key) {
+            if ($counts[$key] > 0 || $key === 'civil') {
+                $legend[] = ['cells' => ['●', self::GROUPS[$key][0], $this->number($counts[$key])], 'color' => self::GROUPS[$key][4]];
             }
         }
 
@@ -308,21 +307,21 @@ class PlanesPlugin extends AbstractPlugin
         $peak  = array_keys($hours, max($hours))[0];
         $bars  = [];
         foreach ($hours as $h => $n) {
-            $bars[] = ['label' => sprintf('%d:00', $h), 'value' => $n, 'tick' => $h % 6 === 0, 'color' => $h === $peak ? '#7DD3FC' : '#2E5A85'];
+            $bars[] = ['label' => sprintf('%d:00', $h), 'value' => $n, 'tick' => $h % 6 === 0, 'color' => $h === $peak ? '#7DD3FC' : '#2B4A6F',
+                'note' => $h === $peak ? $this->number($n) : null];
         }
 
         $day   = strtotime($data['day']);
         $total = count($flights);
         return [
-            'countText'   => $this->number($total) . ' ' . $this->plural($total, 'lot', 'loty', 'lotów'),
-            'subline'     => sprintf('%s, %d %s · każda linia to jeden lot', self::DAYS[(int) date('w', $day)], (int) date('j', $day), self::MONTHS[(int) date('n', $day) - 1]),
-            'legend'      => $legend,
-            'notableText' => $notable ? 'Wojskowe i rządowe: ' . implode(', ', array_slice($notable, 0, 6)) . (count($notable) > 6 ? ' i ' . (count($notable) - 6) . ' innych' : '') : null,
-            'peakText'    => sprintf('Najwięcej naraz: %s o %s · najtłoczniejsza godzina %d:00', $this->number($data['busiest']['count']), date('H:i', $data['busiest']['t']), $peak),
-            'hourBars'    => $bars,
-            'gapNote'     => $data['coverage'] < 0.98 ? sprintf('Próbki pokrywają %d%% doby', $data['coverage'] * 100) : null,
-            'paths'       => $paths,
-            'view'        => self::VIEW,
+            'count'    => $this->number($total),
+            'unit'     => $this->plural($total, 'lot', 'loty', 'lotów'),
+            'when'     => sprintf('%s, %d %s', self::ON_DAY[(int) date('w', $day)], (int) date('j', $day), self::MONTHS[(int) date('n', $day) - 1]),
+            'legend'   => $legend,
+            'hourBars' => $bars,
+            'gapNote'  => $data['coverage'] < 0.98 ? sprintf('Dane z %d%% doby', $data['coverage'] * 100) : null,
+            'paths'    => $paths,
+            'view'     => self::VIEW,
         ] + $data;
     }
 
