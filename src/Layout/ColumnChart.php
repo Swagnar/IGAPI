@@ -13,7 +13,11 @@ use GdImage;
  *   { "type": "ColumnChart", "bars": "{{climate.bars}}", "formatY": "{v}°C", "decimals": 1 }
  *
  * Słupek: label, value, color (opcjonalny — domyślnie `color`), tick (czy podpisać pod osią), part (opcjonalna
- * część wartości, rysowana od zera w `partColor` — np. ile z CVE było krytycznych).
+ * część wartości, rysowana od zera w `partColor` — np. ile z CVE było krytycznych), note (podpis nad słupkiem
+ * w jego kolorze — np. wartość szczytu, gdy oś Y jest ukryta).
+ *
+ * `axisY: false` chowa siatkę i etykiety osi Y — wykres zostaje sylwetką rozkładu, a liczby niesie `note`.
+ * `labelLast: false` — pod osią tylko słupki z `tick`, bez wymuszonego ostatniego.
  */
 final class ColumnChart implements Component
 {
@@ -35,6 +39,9 @@ final class ColumnChart implements Component
         private readonly string $emptyText = 'Brak danych',
         private readonly string $labelColor = '#556688',
         private readonly string $partColor = '#F87171',
+        private readonly bool $axisY = true,
+        private readonly bool $labelLast = true,
+        private readonly int $labelSize = 20,
     ) {}
 
     public function render(GdImage $img, Bounds $bounds): int
@@ -45,10 +52,15 @@ final class ColumnChart implements Component
             return 80;
         }
 
-        $x0 = $bounds->x + self::PAD_L;
-        $y0 = $bounds->y + self::PAD_T;
-        $w  = $bounds->width  - self::PAD_L - self::PAD_R;
-        $h  = $bounds->height - self::PAD_T - self::PAD_B;
+        $notes = array_filter(array_column($this->bars, 'note'), fn($n) => $n !== null && $n !== '');
+        $padL  = $this->axisY ? self::PAD_L : 0;
+        $padR  = $this->axisY ? self::PAD_R : 0;
+        $padT  = self::PAD_T + ($notes ? $this->labelSize + 12 : 0);
+        $padB  = self::PAD_B + max(0, $this->labelSize - 20);
+        $x0 = $bounds->x + $padL;
+        $y0 = $bounds->y + $padT;
+        $w  = $bounds->width  - $padL - $padR;
+        $h  = $bounds->height - $padT - $padB;
 
         // Zakres osi Y zawsze obejmuje zero, krańce zaokrąglone do kroku siatki
         $values = array_map(fn($b) => (float) $b['value'], $this->bars);
@@ -59,7 +71,7 @@ final class ColumnChart implements Component
         $yOf    = fn(float $v): int => (int) round($y0 + $h - ($v - $minY) / $range * $h);
 
         $grid = imagecolorallocatealpha($img, 100, 130, 200, 110);
-        for ($v = $minY; $v <= $maxY + $step / 2; $v += $step) {
+        for ($v = $minY; $this->axisY && $v <= $maxY + $step / 2; $v += $step) {
             $gy = $yOf($v);
             imageline($img, $x0, $gy, $x0 + $w, $gy, $grid);
             GdImageHelper::drawText($img, $this->labelY($v), $bounds->x + 8, $gy + 7, 18, $this->labelColor, FONT);
@@ -79,6 +91,12 @@ final class ColumnChart implements Component
                 $py = $yOf((float) $bar['part']);
                 imagefilledrectangle($img, $bx1, min($py, $zero), max($bx1, $bx2), max($py, $zero), GdImageHelper::hexToGdColor($img, $this->partColor));
             }
+            if (($bar['note'] ?? '') !== '') {
+                $note = (string) $bar['note'];
+                $nw   = GdImageHelper::textWidth($note, $this->labelSize, FONT_BOLD);
+                $nx   = min(max((int) round(($bx1 + $bx2 - $nw) / 2), $bounds->x), $bounds->x + $bounds->width - $nw);
+                GdImageHelper::drawText($img, $note, $nx, min($by, $zero) - 10, $this->labelSize, $bar['color'] ?? $this->color, FONT_BOLD);
+            }
         }
         imageline($img, $x0, $zero, $x0 + $w, $zero, imagecolorallocatealpha($img, 200, 210, 230, 60));
 
@@ -87,18 +105,18 @@ final class ColumnChart implements Component
         $bottom = $y0 + $h;
         $right  = PHP_INT_MAX;
         for ($i = $n - 1; $i >= 0; $i--) {
-            $wanted = $i === $n - 1 || ($ticks ? !empty($this->bars[$i]['tick']) : ($n - 1 - $i) % max(1, $this->labelEvery) === 0);
+            $wanted = ($i === $n - 1 && $this->labelLast) || ($ticks ? !empty($this->bars[$i]['tick']) : ($n - 1 - $i) % max(1, $this->labelEvery) === 0);
             if (!$wanted) {
                 continue;
             }
             $label = (string) $this->bars[$i]['label'];
-            $tw    = GdImageHelper::textWidth($label, 20, FONT);
+            $tw    = GdImageHelper::textWidth($label, $this->labelSize, FONT);
             $cx    = (int) round($x0 + ($i + 0.5) * $slot);
             $lx    = min(max($cx - intdiv($tw, 2), $x0), $x0 + $w - $tw);
             if ($lx + $tw + 16 > $right) {
                 continue;
             }
-            GdImageHelper::drawText($img, $label, $lx, $bottom + 28, 20, $this->labelColor, FONT);
+            GdImageHelper::drawText($img, $label, $lx, $bottom + 8 + $this->labelSize, $this->labelSize, $this->labelColor, FONT);
             $right = $lx;
         }
 
