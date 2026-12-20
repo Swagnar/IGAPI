@@ -1,21 +1,21 @@
 #!/usr/bin/env bash
-# Deploy na hosting: wysyła bieżący kod (z working tree) do ~/IGAPI, instaluje zależności
-# i wgrywa stronę web/ do document root swagnar.dev (WEB_DIR z serwerowego .env, domyślnie ~/swagnar.dev).
+# Deploy na hosting jednym poleceniem — albo przyciskiem „Wdróż” w edytorze (composer admin).
+#
+#   ./deploy.sh          # pokaż, co pójdzie na produkcję i co przyjdzie z produkcji, zapytaj raz i wdróż
+#   ./deploy.sh --pull   # tylko pobierz ustawienia z produkcji (zmiany z panelu admina) do lokalnej kopii
+#   ./deploy.sh --run    # deploy + próbne uruchomienie w trybie debug (bez publikacji)
+#
+# Kod (src/, geo/, data/, sources/, pliki w katalogu głównym) i stronę web/ wysyła zawsze w aktualnej wersji.
+# Ustawienia — stories.json, slides/*.json, plugins/*.json — łączy pole po polu (bin/settings-sync.php):
+# co zmieniłeś lokalnie od ostatniej synchronizacji, idzie na produkcję; co zmieniono w panelu na produkcji
+# (np. "enabled" pluginu, plan slajdów), zostaje tam i trafia do Twojej lokalnej kopii. Gdy to samo pole zmieniono
+# w obu miejscach, pyta, którą wersję wziąć. Stan z ostatniej synchronizacji: .igapi/settings-base/,
+# a lokalne ustawienia sprzed każdej zmiany: .igapi/settings-backup-*.tgz.
+#
 # Dane produkcyjne — .env, btc_data.txt, wygenerowane obrazki, web/data/ z porannego runu — zostają nietknięte.
-#
-# Ustawienia produkcji — stories.json (które slajdy, kolejność, dni), slides/*.json i plugins/*.json (w tym "enabled")
-# — też zostają nietknięte. Deploy dokłada tylko slajdy i pluginy, których na serwerze jeszcze nie ma. Istniejący plik
-# ustawień nadpisuje wyłącznie wtedy, gdy wskażesz go przez --settings: najpierw pokazuje różnice i pyta.
-#
-#   ./deploy.sh                                   # deploy kodu, ustawienia produkcji bez zmian
-#   ./deploy.sh --settings plugins/planes.json    # + nadpisz ten jeden plik ustawień (pokaże diff i zapyta)
-#   ./deploy.sh --diff                            # tylko pokaż, czym ustawienia produkcji różnią się od lokalnych
-#   ./deploy.sh --pull                            # tylko ściągnij ustawienia z produkcji do lokalnej kopii
-#   ./deploy.sh --run                             # deploy + próbne uruchomienie w trybie debug (bez publikacji)
-#   ./deploy.sh --yes                             # nie pytaj przy --settings (np. w skrypcie)
-#
-# --settings można podać kilka razy. Pliki usunięte lokalnie ze slides/ i plugins/ zostają na serwerze.
 # Harmonogram (CRON 06:00) jest ustawiony w cPanelu i wskazuje na $REMOTE_DIR/run.php.
+#
+# Opcje dla edytora: --plan (tylko podsumowanie), --json, --yes (bez pytania), --choices PLIK (rozstrzygnięte konflikty).
 set -euo pipefail
 
 SSH_HOST="${SSH_HOST:-vh13519@v102.vh.net.pl}"
@@ -23,21 +23,19 @@ SSH_KEY="${SSH_KEY:-$HOME/.ssh/id_ed25519}"
 REMOTE_DIR="${REMOTE_DIR:-IGAPI}"                       # względem katalogu domowego
 PUBLIC_DIR="${PUBLIC_DIR:-swagnar.dev/ig-stories}"      # obrazki story w document root swagnar.dev
 WEB_DIR="${WEB_DIR:-swagnar.dev}"                       # document root swagnar.dev — gdy .env na serwerze nie ma WEB_DIR
-PHP_BIN="${PHP_BIN:-/usr/local/bin/php}"
+PHP_BIN="${PHP_BIN:-/usr/local/bin/php}"                # PHP na serwerze
+LOCAL_PHP="${LOCAL_PHP:-php}"                           # PHP lokalnie
 
-usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; }
-
-RUN=false PULL=false DIFF=false YES=false
-SETTINGS=()
+RUN=false PULL=false PLAN=false JSON=false YES=false CHOICES=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --run)        RUN=true ;;
-        --pull)       PULL=true ;;
-        --diff)       DIFF=true ;;
-        --yes|-y)     YES=true ;;
-        --settings)   shift; SETTINGS+=("${1:?--settings wymaga ścieżki, np. --settings plugins/planes.json}") ;;
-        --settings=*) SETTINGS+=("${1#*=}") ;;
-        -h|--help)    usage; exit 0 ;;
+        --run)     RUN=true ;;
+        --pull)    PULL=true ;;
+        --plan)    PLAN=true ;;
+        --json)    JSON=true ;;
+        --yes|-y)  YES=true ;;
+        --choices) shift; CHOICES="${1:?--choices wymaga pliku}" ;;
+        -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Nieznana opcja: $1 (./deploy.sh --help)" >&2; exit 2 ;;
     esac
     shift
@@ -45,131 +43,121 @@ done
 
 cd "$(dirname "$0")"
 
-# Kod — podmieniany w całości przy każdym deployu
-CODE_FILES=(run.php collect-planes.php bootstrap.php token.php composer.json composer.lock Inter-Regular.ttf Inter-Bold.ttf .env.example src geo data sources)
-CODE_DIRS="src geo data sources"
-# Ustawienia — na serwerze wygrywa wersja produkcyjna
-SETTINGS_PATHS=(stories.json slides plugins)
-
+log() { echo "$@" >&2; }
 ssh_remote() { ssh -o BatchMode=yes -i "$SSH_KEY" "$SSH_HOST" "$@"; }
-same() { diff -q --strip-trailing-cr "$1" "$2" >/dev/null 2>&1; }   # CRLF z Windowsa nie jest różnicą
+# Pytanie w terminalu; bez terminala (edytor) trzeba podać --yes
+ask() {
+    if $YES; then return 0; fi
+    if [[ ! -r /dev/tty ]]; then log "Brak terminala — uruchom z --yes"; exit 1; fi
+    local ans
+    read -r -p "$1 [T/n] " ans < /dev/tty
+    [[ -z "$ans" || "$ans" =~ ^[tTyY]$ ]]
+}
 
-for f in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
-    if [[ ! "$f" =~ ^(stories\.json|slides/[A-Za-z0-9_-]+\.json|plugins/[A-Za-z0-9_-]+\.json)$ ]]; then
-        echo "BŁĄD: --settings $f — dozwolone: stories.json, slides/<nazwa>.json, plugins/<nazwa>.json" >&2; exit 2
-    fi
-    [[ -f "$f" ]] || { echo "BŁĄD: --settings $f — nie ma takiego pliku lokalnie" >&2; exit 2; }
-done
+SETTINGS=(stories.json slides plugins)
+BASE_DIR=.igapi/settings-base
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/prod" "$TMP/base" .igapi
 
-# Kopia ustawień z produkcji do katalogu tymczasowego (pusta przy pierwszym deployu)
-PROD=$(mktemp -d)
-trap 'rm -rf "$PROD"' EXIT
-echo "==> Pobieram ustawienia z produkcji ($SSH_HOST:~/$REMOTE_DIR)"
+# ------------------------------------------------------------------ 1. Ustawienia z produkcji
+log "==> Pobieram ustawienia z produkcji ($SSH_HOST:~/$REMOTE_DIR)"
 ssh_remote "
     cd ~/$REMOTE_DIR 2>/dev/null || exit 0
     set --
-    for p in ${SETTINGS_PATHS[*]}; do [ -e \"\$p\" ] && set -- \"\$@\" \"\$p\"; done
+    for p in ${SETTINGS[*]}; do [ -e \"\$p\" ] && set -- \"\$@\" \"\$p\"; done
     [ \$# -eq 0 ] || tar -czf - \"\$@\"
-" > "$PROD/settings.tgz"
-[[ -s "$PROD/settings.tgz" ]] && tar -xzf "$PROD/settings.tgz" -C "$PROD"
-rm -f "$PROD/settings.tgz"
+" > "$TMP/prod.tgz"
+[[ -s "$TMP/prod.tgz" ]] && tar -xzf "$TMP/prod.tgz" -C "$TMP/prod"
 
-if $DIFF; then
-    {
-        diff -uN --strip-trailing-cr "$PROD/stories.json" stories.json || true
-        for d in slides plugins; do
-            diff -ruN --strip-trailing-cr "$PROD/$d" "$d" || true
-        done
-    } | sed "s|$PROD/|produkcja/|g"
-    echo "==> Powyżej: '-' = produkcja, '+' = lokalnie. Nic nie zostało wysłane."
-    exit 0
+# ------------------------------------------------------------------ 2. Baza: ustawienia z ostatniej synchronizacji
+# Kolejno: zapis z ostatniego deployu/pobrania → commit z ostatniego deployu (.igapi/last-deploy.json) → brak.
+BASE_ARG=(--base "$TMP/base")
+if [[ -z "$(ls -A "$TMP/prod")" ]]; then
+    log "    Na serwerze nie ma jeszcze ustawień — wyślę lokalne."
+elif [[ -d "$BASE_DIR" ]]; then
+    cp -R "$BASE_DIR/." "$TMP/base/"
+else
+    COMMIT=$(sed -n 's/.*"commit":"\([0-9a-f]*\)".*/\1/p' .igapi/last-deploy.json 2>/dev/null || true)
+    if [[ -n "$COMMIT" ]] && git archive "$COMMIT" -- "${SETTINGS[@]}" 2>/dev/null | tar -xf - -C "$TMP/base" 2>/dev/null; then
+        log "    Pierwsza synchronizacja: punkt odniesienia to commit $COMMIT z ostatniego deployu."
+    else
+        BASE_ARG=()
+        log "    Pierwsza synchronizacja bez punktu odniesienia — o każdą różnicę zapytam."
+    fi
 fi
 
-if $PULL; then
-    mkdir -p .igapi
-    BACKUP=".igapi/settings-before-pull-$(date +%Y%m%d-%H%M%S).tgz"
-    tar -czf "$BACKUP" "${SETTINGS_PATHS[@]}"
-    [[ -f "$PROD/stories.json" ]] && cp "$PROD/stories.json" stories.json
-    for d in slides plugins; do
-        [[ -d "$PROD/$d" ]] && mkdir -p "$d" && cp -R "$PROD/$d/." "$d/"
-    done
-    echo "==> Ustawienia z produkcji zapisane lokalnie. Poprzednia lokalna wersja: $BACKUP"
-    echo "    Slajdy i pluginy, których nie ma na produkcji, zostały lokalnie bez zmian."
-    git status --short -- "${SETTINGS_PATHS[@]}" 2>/dev/null || true
-    exit 0
+# ------------------------------------------------------------------ 3. Połączenie i podsumowanie
+SYNC=("$LOCAL_PHP" bin/settings-sync.php --local . --prod "$TMP/prod" --out "$TMP/merged" ${BASE_ARG[@]+"${BASE_ARG[@]}"})
+$PULL && SYNC+=(--pull)
+$JSON && SYNC+=(--json)
+[[ -n "$CHOICES" ]] && SYNC+=(--choices "$CHOICES")
+if ! $YES && ! $JSON && [[ -r /dev/tty ]]; then
+    "${SYNC[@]}" --ask < /dev/tty
+else
+    "${SYNC[@]}"
 fi
 
-# Które pliki ustawień wysyłamy: nowe (brak na serwerze) + wskazane przez --settings
-UPLOAD=() KEPT=()
-for f in stories.json slides/*.json plugins/*.json; do
-    [[ -f "$f" ]] || continue
-    if [[ ! -e "$PROD/$f" ]]; then
-        UPLOAD+=("$f"); echo "    + $f (nowy — nie ma go na produkcji)"
-    elif ! same "$PROD/$f" "$f" && [[ ! " ${SETTINGS[*]-} " == *" $f "* ]]; then
-        KEPT+=("$f")
-    fi
-done
-if [[ ${#KEPT[@]} -gt 0 ]]; then
-    echo "==> Zostawiam wersję z produkcji (lokalnie jest inaczej, nie podano --settings):"
-    printf '    = %s\n' "${KEPT[@]}"
+$PLAN && exit 0
+
+if $PULL; then ask "Pobrać?" || { log "Przerwano — nic nie zmieniono."; exit 1; }
+else ask "Wdrożyć?" || { log "Przerwano — nic nie zostało wysłane."; exit 1; }
 fi
 
-for f in ${SETTINGS[@]+"${SETTINGS[@]}"}; do
-    if [[ ! -e "$PROD/$f" ]]; then
-        [[ " ${UPLOAD[*]-} " == *" $f "* ]] || UPLOAD+=("$f")
-        continue
-    fi
-    if same "$PROD/$f" "$f"; then
-        echo "==> $f: produkcja ma już tę samą wersję — pomijam"
-        continue
-    fi
-    echo "==> $f: zmiany względem produkcji ('-' = produkcja, '+' = wysyłane)"
-    diff -u --strip-trailing-cr --label "produkcja/$f" --label "lokalnie/$f" "$PROD/$f" "$f" || true
-    if ! $YES; then
-        read -r -p "Nadpisać $f na produkcji? [t/N] " ans < /dev/tty
-        [[ "$ans" =~ ^[tTyY]$ ]] || { echo "Przerwano — nic nie zostało wysłane." >&2; exit 1; }
-    fi
-    UPLOAD+=("$f")
-done
+# ------------------------------------------------------------------ 4. Połączone ustawienia do lokalnej kopii
+BACKUP=".igapi/settings-backup-$(date +%Y%m%d-%H%M%S).tgz"
+tar -czf "$BACKUP" $(ls -d "${SETTINGS[@]}" 2>/dev/null)
+ls -t .igapi/settings-backup-*.tgz | tail -n +21 | xargs rm -f   # 20 ostatnich wystarczy
 
-echo "==> Wysyłam kod do $SSH_HOST:~/$REMOTE_DIR"
-# Najpierw całe archiwum rozpakowuje się do .deploy-new/ — zerwane połączenie nie zostawi serwera z połową kodu.
-# Katalogi kodu podmieniamy w całości (usunięte lokalnie pliki nie zostają na serwerze), pliki ustawień pojedynczo.
-# Poprzednia wersja wszystkiego, co podmieniono, zostaje w .deploy-prev/ (ręczny powrót: przenieść z powrotem).
-read -r -d '' SWAP <<'EOS' || true
-rm -rf .deploy-new .deploy-prev
-mkdir .deploy-new .deploy-prev
-tar -xzf - -C .deploy-new
-for d in $CODE_DIRS; do
-    if [ -e "$d" ]; then mv "$d" .deploy-prev/; fi
-    mv ".deploy-new/$d" .
-done
+if [[ -f "$TMP/merged/stories.json" ]]; then cp "$TMP/merged/stories.json" stories.json; else rm -f stories.json; fi
 for d in slides plugins; do
     mkdir -p "$d"
-    [ -d ".deploy-new/$d" ] || continue
-    for f in ".deploy-new/$d"/*; do
-        [ -e "$f" ] || continue
-        n=$(basename "$f")
-        if [ -e "$d/$n" ]; then mkdir -p ".deploy-prev/$d"; cp -p "$d/$n" ".deploy-prev/$d/"; fi
-        mv -f "$f" "$d/"
+    for f in "$d"/*.json; do
+        [[ -e "$f" && ! -e "$TMP/merged/$f" ]] && rm -f "$f"
     done
-    rmdir ".deploy-new/$d"
+    [[ -d "$TMP/merged/$d" ]] && cp "$TMP/merged/$d"/*.json "$d/"
 done
-for f in $(ls -A .deploy-new); do
-    if [ -e "$f" ]; then cp -p "$f" .deploy-prev/; fi
-    mv -f ".deploy-new/$f" .
-done
-rmdir .deploy-new
-EOS
-tar -czf - "${CODE_FILES[@]}" ${UPLOAD[@]+"${UPLOAD[@]}"} | ssh_remote "
+log "==> Lokalna kopia ma teraz ustawienia z produkcji (poprzednie: $BACKUP)"
+
+save_base() { rm -rf "$BASE_DIR"; mkdir -p "$BASE_DIR"; cp -R "$1/." "$BASE_DIR/"; }
+
+if $PULL; then
+    save_base "$TMP/prod"
+    log "==> Gotowe"
+    exit 0
+fi
+
+# ------------------------------------------------------------------ 5. Deploy
+# Tylko to, czego skrypt potrzebuje w runtime
+FILES=(run.php collect-planes.php bootstrap.php stories.json token.php composer.json composer.lock Inter-Regular.ttf Inter-Bold.ttf .env.example src geo slides data sources plugins)
+
+log "==> Wysyłam kod i ustawienia do $SSH_HOST:~/$REMOTE_DIR"
+# Najpierw całe archiwum rozpakowuje się do .deploy-new/ — zerwane połączenie nie zostawi serwera z połową kodu.
+# Dopiero potem podmiana przez mv (chwila): katalogi w całości, żeby usunięte lokalnie pliki nie zostawały na serwerze.
+# Poprzednia wersja zostaje w .deploy-prev/ (ręczny powrót: przenieść jej zawartość z powrotem).
+DIRS="src geo slides data sources plugins"
+tar -czf - "${FILES[@]}" | ssh_remote "
     set -e
     mkdir -p ~/$REMOTE_DIR
     cd ~/$REMOTE_DIR
-    CODE_DIRS='$CODE_DIRS'
-    $SWAP
+    rm -rf .deploy-new
+    mkdir .deploy-new
+    tar -xzf - -C .deploy-new
+    rm -rf .deploy-prev
+    mkdir .deploy-prev
+    for d in $DIRS; do
+        if [ -e \"\$d\" ]; then mv \"\$d\" .deploy-prev/; fi
+        mv \".deploy-new/\$d\" .
+    done
+    for f in \$(ls -A .deploy-new); do
+        if [ -e \"\$f\" ]; then cp -p \"\$f\" .deploy-prev/; fi
+        mv -f \".deploy-new/\$f\" .
+    done
+    rmdir .deploy-new
 "
+save_base "$TMP/merged"
 
-echo "==> Instaluję zależności i przygotowuję katalogi"
+log "==> Instaluję zależności i przygotowuję katalogi"
 ssh_remote "
     set -e
     cd ~/$REMOTE_DIR
@@ -190,7 +178,7 @@ ssh_remote "
 WEB_PATH=$(ssh_remote "grep -E '^WEB_DIR=' ~/$REMOTE_DIR/.env | tail -n1 | cut -d= -f2- | tr -d \"'\\\"\r \"" || true)
 WEB_PATH="${WEB_PATH:-~/$WEB_DIR}"
 
-echo "==> Wysyłam stronę WWW do $SSH_HOST:$WEB_PATH"
+log "==> Wysyłam stronę WWW do $SSH_HOST:$WEB_PATH"
 # Bez web/data/ — to eksport porannego runu na serwerze. Pliki nadpisujemy, nic nie kasujemy (w document root jest też ig-stories/)
 tar -czf - -C web --exclude=./data . | ssh_remote "
     set -e
@@ -200,16 +188,15 @@ tar -czf - -C web --exclude=./data . | ssh_remote "
 "
 
 if $RUN; then
-    echo "==> Próbne uruchomienie (DEBUG=true, bez publikacji)"
+    log "==> Próbne uruchomienie (DEBUG=true, bez publikacji)"
     # Eksport strony idzie do prawdziwego document root, żeby wynik próbnego runu był widoczny na swagnar.dev
-    ssh_remote "cd ~/$REMOTE_DIR && DEBUG=true IGAPI_WEB_DIR=$WEB_PATH $PHP_BIN run.php"
+    ssh_remote "cd ~/$REMOTE_DIR && DEBUG=true IGAPI_WEB_DIR=$WEB_PATH $PHP_BIN run.php" >&2
 fi
 
 # Ślad dla paska statusu edytora: kiedy i z którego commita poszedł deploy (i czy z niezacommitowanymi zmianami)
-mkdir -p .igapi
 printf '{"at":%s,"commit":"%s","dirty":%s,"run":%s}\n' \
     "$(date +%s)" "$(git rev-parse --short HEAD 2>/dev/null || true)" \
     "$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')" \
     "$RUN" > .igapi/last-deploy.json
 
-echo "==> Gotowe"
+log "==> Gotowe"

@@ -28,7 +28,8 @@ php run.php               # bez DEBUG=false w .env nic nie jest publikowane
 
 - `php token.php 'KRÓTKI_TOKEN'` — generuje niewygasający token strony Meta i zapisuje go w `.env`
 - `composer admin` — lokalny edytor slajdów z podglądem na http://127.0.0.1:8080
-- `./deploy.sh` — wdrożenie kodu na serwer (adres przez zmienną `SSH_HOST`). Nie zmienia ustawień produkcji (`stories.json`, `slides/`, `plugins/`), dokłada tylko nowe slajdy i pluginy. `--diff` pokazuje różnice w ustawieniach, `--pull` ściąga je z produkcji, a `--settings plugins/x.json` świadomie nadpisuje jeden plik (z podglądem zmian i pytaniem).
+- **Wdróż** w edytorze albo `./deploy.sh` — wdrożenie na serwer (adres przez zmienną `SSH_HOST`). Kod idzie zawsze, a ustawienia (`stories.json`, `slides/`, `plugins/`) łączą się pole po polu: Twoje zmiany idą na produkcję, zmiany z panelu na produkcji zostają i trafiają do lokalnej kopii. Pyta tylko, gdy to samo pole zmieniono w obu miejscach.
+- **⇣ Z produkcji** w edytorze albo `./deploy.sh --pull` — pobiera zmiany z panelu na produkcji. Edytor robi to sam przy starcie.
 
 ## Struktura
 
