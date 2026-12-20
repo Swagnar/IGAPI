@@ -1883,6 +1883,148 @@ function renderStatusChecked() {
     if (state.status) $('statusbar-checked').textContent = 'sprawdzono ' + ago(state.status.checkedAt);
 }
 
+// ---------------------------------------------------------------- Wdróż / Z produkcji
+
+// deploy.sh łączy ustawienia pole po polu: Twoje zmiany idą na produkcję, zmiany z panelu na produkcji zostają
+// i trafiają tutaj. Okno pokazuje, co się stanie, i pyta tylko o konflikty (to samo pole zmienione w obu miejscach).
+const sync = { pull: false, plan: null };
+
+function h(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+}
+
+function syncFileLabel(f, side) {
+    if (f.deleted) return [f.file, 'usunięty'];
+    if (f[side === 'toProd' ? 'newOnProd' : 'newLocally']) return [f.file, 'nowy'];
+    return [f.file, f[side].join(', ')];
+}
+
+function syncList(title, files, side, extra = []) {
+    if (!files.length && !extra.length) return [];
+    const ul = h('ul');
+    for (const text of extra) ul.append(h('li', null, text));
+    for (const f of files) {
+        const [file, what] = syncFileLabel(f, side);
+        const li = h('li', null, file + ' ');
+        if (what) li.append(h('small', null, what));
+        ul.append(li);
+    }
+    return [h('h4', null, title), ul];
+}
+
+const shortJson = (v, missing) => {
+    if (missing) return '(brak)';
+    const s = JSON.stringify(v);
+    return s.length > 160 ? s.slice(0, 160) + '…' : s;
+};
+
+function renderSyncPlan() {
+    const { plan, pull } = sync;
+    const toProd = plan.files.filter((f) => f.toProd !== null);
+    const toLocal = plan.files.filter((f) => f.toLocal !== null);
+    const body = [];
+
+    if (pull) {
+        body.push(...syncList('Z produkcji do Twojej kopii', toLocal, 'toLocal'));
+        if (!toLocal.length) body.push(h('p', 'empty', 'Na produkcji nie ma nic nowego.'));
+        body.push(...syncList('Twoje zmiany zostają (pójdą przy wdrożeniu)', toProd, 'toProd'));
+    } else {
+        body.push(...syncList('Na produkcję', toProd, 'toProd', ['kod — aktualna wersja z Twojego komputera']));
+        body.push(...syncList('Z produkcji do Twojej kopii (zmiany z panelu — zostają na produkcji)', toLocal, 'toLocal'));
+        if (isDirty()) body.push(h('p', 'error-text', 'Masz niezapisane zmiany w edytorze — zapisz je (Ctrl+S), żeby poszły na produkcję.'));
+    }
+    if (plan.newInPlan.length) {
+        body.push(h('p', 'empty', `Nowe w planie publikacji jako wyłączone: ${plan.newInPlan.join(', ')} — włączysz je w panelu albo w „Plan publikacji”.`));
+    }
+    if (plan.conflicts.length) {
+        body.push(h('h4', null, 'To samo pole zmieniono tu i na produkcji — co zostawić?'));
+        plan.conflicts.forEach((c, i) => {
+            const box = h('div', 'conflict');
+            box.append(h('b', null, c.path));
+            for (const [value, label, v, missing] of [['prod', 'produkcja', c.prod, c.prodMissing], ['local', 'lokalna', c.local, c.localMissing]]) {
+                const row = h('label');
+                const radio = Object.assign(h('input'), { type: 'radio', name: 'conflict-' + i, value, checked: value === c.choice });
+                radio.dataset.path = c.path;
+                row.append(radio, ` ${label}: ${shortJson(v, missing)}`);
+                box.append(row);
+            }
+            body.push(box);
+        });
+    }
+    $('sync-body').replaceChildren(...body);
+}
+
+function syncError(e) {
+    $('sync-error').textContent = e.message;
+    $('sync-error').hidden = false;
+    $('sync-go').disabled = false;
+    $('sync-go').textContent = 'Spróbuj ponownie';
+    $('sync-go').onclick = () => openSync(sync.pull);
+}
+
+async function openSync(pull, plan = null) {
+    Object.assign(sync, { pull, plan });
+    $('sync-title').textContent = pull ? 'Pobierz z produkcji' : 'Wdróż na produkcję';
+    $('sync-run-label').hidden = pull;
+    $('sync-run').checked = false;
+    $('sync-error').hidden = true;
+    const go = $('sync-go');
+    go.textContent = pull ? 'Pobierz' : 'Wdróż';
+    go.disabled = true;
+    go.onclick = runSync;
+    if (!$('sync').open) $('sync').showModal();
+
+    if (!plan) {
+        $('sync-body').replaceChildren(h('p', 'empty', 'Sprawdzam ustawienia na produkcji…'));
+        try {
+            sync.plan = await api('sync/plan', { method: 'POST', body: { pull } });
+        } catch (e) {
+            $('sync-body').replaceChildren();
+            return syncError(e);
+        }
+    }
+    renderSyncPlan();
+    go.disabled = false;
+}
+
+async function runSync() {
+    const choices = {};
+    for (const r of $('sync-body').querySelectorAll('input[type=radio]:checked')) choices[r.dataset.path] = r.value;
+    const go = $('sync-go');
+    go.disabled = true;
+    go.textContent = sync.pull ? 'Pobieram…' : 'Wdrażam… (do minuty)';
+    $('sync-error').hidden = true;
+    try {
+        const res = await api('sync/run', { method: 'POST', body: { pull: sync.pull, choices, run: $('sync-run').checked } });
+        $('sync-body').replaceChildren(h('p', null, sync.pull ? 'Pobrano ustawienia z produkcji.' : 'Wdrożone.'), h('div', 'log', res.output.join('\n')));
+        go.textContent = 'Zamknij';
+        go.disabled = false;
+        go.onclick = () => $('sync').close();
+        await refreshSlideList();
+        loadStatus();
+    } catch (e) {
+        syncError(e);
+    }
+}
+
+// Przy starcie edytora: zmiany z panelu na produkcji od razu lokalnie. Bez konfliktów po cichu, z konfliktami — okno.
+async function autoPull() {
+    try {
+        const plan = await api('sync/plan', { method: 'POST', body: { pull: true } });
+        const incoming = plan.files.filter((f) => f.toLocal !== null);
+        if (!incoming.length) return;
+        if (plan.conflicts.length) return openSync(true, plan);
+        await api('sync/run', { method: 'POST', body: { pull: true, choices: {} } });
+        await refreshSlideList();
+        toast('Pobrano z produkcji: ' + incoming.map((f) => f.file).join(', '));
+    } catch (e) {
+        toast('Nie udało się pobrać ustawień z produkcji: ' + e.message.split('\n').pop());
+    }
+}
+
 // ---------------------------------------------------------------- Drobiazgi
 
 function renderDirty() {
@@ -1990,6 +2132,11 @@ async function init() {
     // Serwer trzyma wynik sprawdzeń sieciowych 10 min — częstsze odpytywanie odświeża tylko dane lokalne
     $('statusbar-refresh').onclick = () => loadStatus(true);
     loadStatus();
+
+    $('deploy-open').onclick = () => openSync(false);
+    $('pull-open').onclick = () => openSync(true);
+    $('sync-close').onclick = () => $('sync').close();
+    autoPull();
     setInterval(loadStatus, 60_000);
     setInterval(renderStatusChecked, 15_000);
 }

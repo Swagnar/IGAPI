@@ -397,3 +397,16 @@ textarea.invalid { outline: 1px solid var(--danger); border-color: var(--danger)
 .calendar .pick-chip { display: inline-block; margin: 0 4px 3px 0; padding: 1px 6px; font-size: 11px; color: var(--text); cursor: pointer; }
 .calendar .pick-chip:hover { border-color: var(--accent); }
 .calendar .pick-chip.maybe { border-style: dashed; color: var(--warn); }
+
+/* --- Wdróż / Z produkcji --- */
+.sync { width: min(640px, calc(100vw - 32px)); }
+.sync h4 { margin: 12px 0 4px; font-size: 13px; }
+.sync ul { margin: 0; padding-left: 18px; }
+.sync li { margin: 2px 0; }
+.sync li small { color: var(--muted); }
+.sync .conflict { border: 1px solid var(--warn); border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+.sync .conflict label { display: block; font-family: ui-monospace, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; cursor: pointer; }
+.sync .log { max-height: 260px; overflow: auto; font-family: ui-monospace, Consolas, monospace; font-size: 11px; white-space: pre-wrap; background: var(--panel-2); padding: 6px 8px; border-radius: 6px; }
+.sync footer { align-items: center; gap: 10px; }
+.sync-run { margin-right: auto; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.sync-run input, .sync .conflict input { width: auto; margin: 0 4px 0 0; }

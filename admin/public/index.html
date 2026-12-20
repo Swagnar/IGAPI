@@ -18,6 +18,8 @@
     <button id="undo" title="Cofnij (Ctrl+Z)">↶</button>
     <button id="redo" title="Ponów (Ctrl+Shift+Z)">↷</button>
     <button id="save" class="primary" title="Zapisz (Ctrl+S)">Zapisz</button>
+    <button id="pull-open" title="Pobierz zmiany z panelu na produkcji (włączone pluginy, plan slajdów)">⇣ Z produkcji</button>
+    <button id="deploy-open" title="Wyślij kod i Twoje zmiany na produkcję — ustawienia z panelu zostają">Wdróż</button>
 </header>
 
 <div id="banner" class="banner" hidden>
@@ -98,6 +100,16 @@
         <p id="new-slide-error" class="error-text" hidden></p>
         <footer><button type="submit" class="primary">Utwórz</button></footer>
     </form>
+</dialog>
+
+<dialog id="sync" class="dialog sync">
+    <header><h3 id="sync-title">Wdróż</h3><button id="sync-close" aria-label="Zamknij">✕</button></header>
+    <div id="sync-body"></div>
+    <p id="sync-error" class="error-text" hidden></p>
+    <footer>
+        <label id="sync-run-label" class="sync-run"><input type="checkbox" id="sync-run"> próbny run po deployu (bez publikacji)</label>
+        <button id="sync-go" class="primary">Wdróż</button>
+    </footer>
 </dialog>
 
 <div id="toast" class="toast" hidden></div>

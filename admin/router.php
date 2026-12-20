@@ -102,6 +102,8 @@ function route(string $method, string $path, array $query): array
         $method === 'GET'  && $path === 'changes'                => [200, changes()],
         $method === 'GET'  && $path === 'status'                 => [200, status(isset($query['refresh']))],
         $method === 'POST' && $path === 'selection'              => [200, saveSelection(requestJson())],
+        $method === 'POST' && $path === 'sync/plan'              => [200, syncPlan(requestJson())],
+        $method === 'POST' && $path === 'sync/run'               => [200, syncRun(requestJson())],
         default                                                 => [404, ['error' => "Nieznany endpoint: {$method} /api/{$path}"]],
     };
 }
@@ -529,6 +531,92 @@ function status(bool $refresh): array
         'deploy'  => lastDeploy(),
         'commit'  => lastCommit(),
     ];
+}
+
+// ---------------------------------------------------------------- Deploy i pobieranie z produkcji (deploy.sh)
+
+/**
+ * Co zrobi deploy albo pobranie: które ustawienia pójdą na produkcję, które przyjdą z produkcji, konflikty.
+ * Nic nie zmienia — tylko pobiera ustawienia z serwera i je porównuje.
+ */
+function syncPlan(array $request): array
+{
+    $args = ['--plan', '--json'];
+    if (!empty($request['pull'])) {
+        $args[] = '--pull';
+    }
+    [$code, $out, $log] = runDeployScript($args);
+    $plan = json_decode($out, true);
+    if ($code !== 0 || !is_array($plan)) {
+        throw new RuntimeException(trim($log) ?: "deploy.sh zakończył się kodem {$code}");
+    }
+    return $plan;
+}
+
+/** Deploy albo pobranie z rozstrzygniętymi konfliktami ({"plugins/x.json: label": "local"|"prod"}). */
+function syncRun(array $request): array
+{
+    $choices = tempnam(sys_get_temp_dir(), 'igapi-choices');
+    file_put_contents($choices, json_encode((object) ($request['choices'] ?? [])));
+    $args = ['--yes', '--choices', str_replace('\\', '/', $choices)];
+    if (!empty($request['pull'])) {
+        $args[] = '--pull';
+    }
+    if (!empty($request['run'])) {
+        $args[] = '--run';
+    }
+    try {
+        [$code, $out, $log] = runDeployScript($args);
+    } finally {
+        @unlink($choices);
+    }
+    $lines = array_values(array_filter(explode("\n", str_replace("\r", '', $out . $log)), 'strlen'));
+    if ($code !== 0) {
+        throw new RuntimeException(implode("\n", array_slice($lines, -15)) ?: "deploy.sh zakończył się kodem {$code}");
+    }
+    return ['ok' => true, 'output' => $lines];
+}
+
+/** @return array{int, string, string} kod wyjścia, stdout, stderr */
+function runDeployScript(array $args): array
+{
+    $err = tempnam(sys_get_temp_dir(), 'igapi-deploy');
+    $env = getenv();
+    $env['LOCAL_PHP'] = str_replace('\\', '/', PHP_BINARY);
+    $proc = proc_open([bashBinary(), 'deploy.sh', ...$args], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $err, 'w']], $pipes, ROOT_DIR, $env);
+    if (!is_resource($proc)) {
+        throw new RuntimeException('Nie udało się uruchomić deploy.sh');
+    }
+    fclose($pipes[0]);
+    $out = (string) stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    $code = proc_close($proc);
+    $log  = (string) file_get_contents($err);
+    @unlink($err);
+    return [$code, $out, preg_replace('/\e\[[\d;]*m/', '', $log)];
+}
+
+/** deploy.sh to skrypt bash — na Windows bierzemy Git Bash (zwykłe „bash” bywa tam WSL-em). IGAPI_BASH nadpisuje. */
+function bashBinary(): string
+{
+    if ($bash = getenv('IGAPI_BASH')) {
+        return $bash;
+    }
+    if (PHP_OS_FAMILY !== 'Windows') {
+        return 'bash';
+    }
+    $git = trim((string) @shell_exec('where git 2>NUL'));
+    $candidates = [
+        $git ? dirname(strtok($git, "\r\n"), 2) . '\\bin\\bash.exe' : null,
+        getenv('ProgramFiles') . '\\Git\\bin\\bash.exe',
+        getenv('LOCALAPPDATA') . '\\Programs\\Git\\bin\\bash.exe',
+    ];
+    foreach (array_filter($candidates) as $bash) {
+        if (is_file($bash)) {
+            return $bash;
+        }
+    }
+    throw new RuntimeException('Nie znalazłem Git Bash (bash.exe). Ustaw zmienną IGAPI_BASH na ścieżkę do niego.');
 }
 
 /** Ostatni deploy — ślad, który deploy.sh zostawia w .igapi/last-deploy.json. */
