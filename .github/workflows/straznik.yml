@@ -23,12 +23,45 @@ jobs:
     env:
       TZ: Europe/Warsaw
     steps:
-      - name: Diagnostyka
+      - name: Dzisiejszy run na swagnar.dev
         run: |
-          u=https://swagnar.dev/data/today.json
-          t() { echo "=== $1"; shift; curl -sSL --max-time 30 -D h -o b "$@" || true; grep -iE '^(HTTP|server|content-type|content-length|cf-|x-|location|cache)' h || true; wc -c < b; head -c 1200 b; echo; }
-          t plain "$u"
-          t query "$u?t=1"
-          t ua -A 'igapi-straznik' "$u"
-          t accept -A 'igapi-straznik' -H 'Accept: application/json' "$u"
-          t home https://swagnar.dev/
+          fail() { echo "::error title=Poranny run::$1"; exit 1; }
+
+          # Bez nagłówka Accept hosting odsyła automatom stronę weryfikacji (HTML) zamiast pliku.
+          # Kilka prób, żeby chwilowa czkawka sieci nie wysyłała maila.
+          problem=""
+          for attempt in 1 2 3 4 5; do
+            [ "$attempt" = 1 ] || sleep 30
+            if ! curl -fsSL --max-time 30 -A 'igapi-straznik' -H 'Accept: application/json' \
+                 -o today.json "https://swagnar.dev/data/today.json?t=$(date +%s)"; then
+              problem="Nie udało się pobrać danych ze swagnar.dev. Strona lub serwer nie działa."
+            elif jq -e 'type == "object" and (.slides | type == "array")' today.json > /dev/null 2>&1; then
+              problem=""
+              break
+            elif grep -qi '<html' today.json; then
+              problem="swagnar.dev zwraca stronę HTML zamiast danych, pewnie weryfikację hostingu. Nie wiadomo, czy run się udał."
+            else
+              problem="swagnar.dev odpowiada, ale plik z wydaniem jest uszkodzony."
+            fi
+          done
+          [ -z "$problem" ] || fail "$problem"
+
+          today=$(date +%F)
+          date=$(jq -r '.date' today.json)
+          [ "$date" = "$today" ] \
+            || fail "Brak dzisiejszego wydania ($today). Ostatnie jest z dnia $date."
+
+          # ok = false: slajd się nie wygenerował. Pole published tego nie obejmuje, więc sprawdzamy osobno.
+          broken=$(jq -r '[.slides[] | select(.ok != true) | .label] | join(", ")' today.json)
+          [ -z "$broken" ] || fail "Te slajdy się nie wygenerowały: $broken."
+
+          jq -e '.slides | length > 0' today.json > /dev/null \
+            || fail "Dzisiejsze wydanie nie ma żadnego slajdu."
+
+          jq -e '.published == true' today.json > /dev/null \
+            || fail "Nie wszystkie slajdy trafiły na Instagram."
+
+          jq -e '.complete == true' today.json > /dev/null \
+            || fail "Story poszło, ale run przerwał się przed końcem i strona jest niepełna."
+
+          echo "Wszystko gra: wydanie z $today, slajdy: $(jq -r '[.slides[].label] | join(", ")' today.json)."
